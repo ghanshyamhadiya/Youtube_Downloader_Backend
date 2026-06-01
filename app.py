@@ -23,12 +23,23 @@ CORS(app, resources={
 
 FFMPEG_PATH = os.getenv('FFMPEG_PATH', '')
 DOWNLOAD_FOLDER = os.getenv('DOWNLOAD_FOLDER', os.path.join(os.getcwd(), 'downloads'))
-# Path to Netscape-format cookies.txt file for YouTube authentication
-cookie_env = os.getenv('COOKIE_FILE', 'cookies.txt')
-if os.path.isabs(cookie_env):
-    COOKIE_FILE = cookie_env
-else:
-    COOKIE_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), cookie_env))
+
+def get_cookie_opts():
+    cookie_env = os.getenv('COOKIE_FILE', 'cookies.txt')
+    if cookie_env.startswith('browser:'):
+        browser_name = cookie_env.split(':', 1)[1]
+        return {'cookiesfrombrowser': (browser_name,)}
+    
+    if os.path.isabs(cookie_env):
+        path = cookie_env
+    else:
+        path = os.path.abspath(os.path.join(os.path.dirname(__file__), cookie_env))
+        
+    if os.path.exists(path) and os.path.getsize(path) > 100:
+        return {'cookiefile': path}
+        
+    # Automatic fallback: if cookies.txt is missing/empty, automatically adapt cookies from Chrome
+    return {'cookiesfrombrowser': ('chrome',)}
 
 if not os.path.exists(DOWNLOAD_FOLDER):
     os.makedirs(DOWNLOAD_FOLDER)
@@ -99,9 +110,9 @@ def get_video_info():
         'skip_download': True,
         'ffmpeg_location': FFMPEG_PATH,
         'http_headers': {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'},
-        'cookiefile': COOKIE_FILE,
         'js_runtimes': {'node': {}},
         'remote_components': ['ejs:github'],
+        **get_cookie_opts(),
     }
 
     try:
@@ -192,9 +203,9 @@ def start_download():
                 'no_warnings': True,
                 'skip_download': True,
                 'ffmpeg_location': FFMPEG_PATH,
-                'cookiefile': COOKIE_FILE,
                 'js_runtimes': {'node': {}},
                 'remote_components': ['ejs:github'],
+                **get_cookie_opts(),
             }) as ydl:
                 info = ydl.extract_info(url, download=False)
                 title = sanitize_filename(info.get('title', 'video'))
@@ -214,9 +225,9 @@ def start_download():
                     'progress_hooks': [hook],
                     'ffmpeg_location': FFMPEG_PATH,
                     'retries': 10,
-                    'cookiefile': COOKIE_FILE,
                     'js_runtimes': {'node': {}},
                     'remote_components': ['ejs:github'],
+                    **get_cookie_opts(),
                 }
             else:
                 fmt = f'{format_id}+bestaudio/best' if format_id else 'bestvideo+bestaudio/best'
@@ -231,9 +242,9 @@ def start_download():
                     'retries': 10,
                     'fragment_retries': 10,
                     'prefer_ffmpeg': True,
-                    'cookiefile': COOKIE_FILE,
                     'js_runtimes': {'node': {}},
                     'remote_components': ['ejs:github'],
+                    **get_cookie_opts(),
                 }
 
             with yt_dlp.YoutubeDL(opts) as ydl:
