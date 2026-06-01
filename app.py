@@ -23,6 +23,12 @@ CORS(app, resources={
 
 FFMPEG_PATH = os.getenv('FFMPEG_PATH', '')
 DOWNLOAD_FOLDER = os.getenv('DOWNLOAD_FOLDER', os.path.join(os.getcwd(), 'downloads'))
+# Path to Netscape-format cookies.txt file for YouTube authentication
+cookie_env = os.getenv('COOKIE_FILE', 'cookies.txt')
+if os.path.isabs(cookie_env):
+    COOKIE_FILE = cookie_env
+else:
+    COOKIE_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), cookie_env))
 
 if not os.path.exists(DOWNLOAD_FOLDER):
     os.makedirs(DOWNLOAD_FOLDER)
@@ -92,8 +98,10 @@ def get_video_info():
         'no_warnings': True,
         'skip_download': True,
         'ffmpeg_location': FFMPEG_PATH,
-        'extractor_args': {'youtube': {'player_client': ['default', 'android', 'web', 'ios']}},
-        'http_headers': {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+        'http_headers': {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'},
+        'cookiefile': COOKIE_FILE,
+        'js_runtimes': {'node': {}},
+        'remote_components': ['ejs:github'],
     }
 
     try:
@@ -102,24 +110,35 @@ def get_video_info():
 
         formats = []
         seen = set()
-        for f in info.get('formats', []):
+        duration = info.get('duration') or 0
+
+        raw_formats = list(info.get('formats', []))
+        # Sort by height descending, then by bitrate/filesize descending to keep the best quality formats
+        raw_formats.sort(key=lambda x: (
+            x.get('height') or 0,
+            x.get('tbr') or x.get('vbr') or 0,
+            x.get('filesize') or x.get('filesize_approx') or 0
+        ), reverse=True)
+
+        for f in raw_formats:
             height = f.get('height')
             if not height or height < 144: continue
 
-            is_video_only = f.get('acodec') == 'none'
-            label = f"{height}p"
-            if is_video_only: label += " (Video Only)"
-            if f.get('fps') and f.get('fps') > 30:
-                label += f" {int(f.get('fps'))}fps"
-
-            key = f"{height}-{f.get('ext')}-{is_video_only}"
+            # Deduplicate by height only — keep highest bitrate per resolution
+            key = str(height)
             if key in seen: continue
             seen.add(key)
 
+            # Estimate filesize from bitrate × duration if not provided
             filesize = f.get('filesize') or f.get('filesize_approx') or 0
+            if not filesize and duration:
+                tbr = f.get('tbr')  # total bitrate in kbps
+                if tbr:
+                    filesize = int(tbr * 1000 / 8 * duration)  # bits to bytes
+
             formats.append({
                 'format_id': f['format_id'],
-                'quality': label,
+                'quality': f"{height}p",
                 'resolution': f"{f.get('width', '?')}x{height}",
                 'ext': f.get('ext', 'mp4'),
                 'filesize': format_filesize(filesize),
@@ -173,7 +192,9 @@ def start_download():
                 'no_warnings': True,
                 'skip_download': True,
                 'ffmpeg_location': FFMPEG_PATH,
-                'extractor_args': {'youtube': {'player_client': ['default', 'android', 'web', 'ios']}}
+                'cookiefile': COOKIE_FILE,
+                'js_runtimes': {'node': {}},
+                'remote_components': ['ejs:github'],
             }) as ydl:
                 info = ydl.extract_info(url, download=False)
                 title = sanitize_filename(info.get('title', 'video'))
@@ -193,6 +214,9 @@ def start_download():
                     'progress_hooks': [hook],
                     'ffmpeg_location': FFMPEG_PATH,
                     'retries': 10,
+                    'cookiefile': COOKIE_FILE,
+                    'js_runtimes': {'node': {}},
+                    'remote_components': ['ejs:github'],
                 }
             else:
                 fmt = f'{format_id}+bestaudio/best' if format_id else 'bestvideo+bestaudio/best'
@@ -200,13 +224,16 @@ def start_download():
                     'format': fmt,
                     'outtmpl': output_template,
                     'quiet': True,
+                    'no_warnings': True,
                     'merge_output_format': 'mp4',
                     'progress_hooks': [hook],
                     'ffmpeg_location': FFMPEG_PATH,
-                    'retries': 20,
-                    'concurrent_fragment_downloads': 16,
-                    'fragment_retries': 30,
+                    'retries': 10,
+                    'fragment_retries': 10,
                     'prefer_ffmpeg': True,
+                    'cookiefile': COOKIE_FILE,
+                    'js_runtimes': {'node': {}},
+                    'remote_components': ['ejs:github'],
                 }
 
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -281,6 +308,6 @@ def cleanup_task():
 threading.Thread(target=cleanup_task, daemon=True).start()
 
 if __name__ == '__main__':
-    print("🚀 UltraDownloader Backend Ready")
+    print("UltraDownloader Backend Ready!")
     port = int(os.getenv('PORT', 5000))
     app.run(host='0.0.0.0', port=port, debug=False)
